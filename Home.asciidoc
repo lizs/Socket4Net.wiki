@@ -1,13 +1,8 @@
-Socket4Net
-
-***
+= Socket4Net
 
 . C# async socket network framework
 . support .net3.5（for unity3d）、.net4.0 、.net4.5
 . qq : 670958929, e-mail : lizs4ever@163.com
-
-***
-
 
 
 using System;
@@ -269,7 +264,7 @@ namespace ChatS
     }
 }
 
-
+// 客户端代码示例
 using System;
 using System.Threading;
 using Core.Log;
