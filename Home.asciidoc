@@ -1,485 +1,76 @@
 = Socket4Net
 
-. C# async socket network framework
-. support .net3.5（for unity3d）、.net4.0 、.net4.5
-. qq : 670958929, e-mail : lizs4ever@163.com
-
-
-using System;
-using Core.Log;
-using Core.Net.TCP;
-using Core.RPC;
-using Core.Service;
-
-namespace ChatS
-{
-    public sealed class ChatSession : RpcSession
-    {
-    }
-
-    class Program
-    {
-        static void Main(string[] args)
-        {
-            // 初始logger（可自定义日志）
-            Logger.Instance = new DefaultLogger();
-
-            // 单服务器示例
-            //SingleInsSample();
-
-            // 多服务器示例
-            //MultiInsSample();
-
-            // Rpc示例
-            RpcSample();
-        }
-
-        /// <summary>
-        /// Rpc服务器示例
-        /// </summary>
-        private static void RpcSample()
-        {
-            // 创建服务器
-            var server = new Server("0.0.0.0", 5000);
-
-            // 创建聊天者管理器
-            var mgr = new ChaterMgr();
-
-            // 监听事件
-            server.EventSessionClosed +=
-                (session, reason) =>
-                {
-                    Logger.Instance.InfoFormat("{0} disconnected by {1}", session.Id, reason);
-
-                    // 从管理器删除
-                    mgr.Destroy(session.Id);
-                };
-
-            server.EventSessionEstablished += session =>
-            {
-                Logger.Instance.InfoFormat("{0} connected", session.Id);
-
-                // 创建一个聊天者
-                mgr.Create(session);
-            };
-
-            // 启动服务器
-            // 注意：该服务器拥有自己独立的网络服务和逻辑服务，故传入参数为null
-            server.Start(null, null);
-
-            // 结束服务器
-            while (true)
-            {
-                if (Console.ReadKey().Key == ConsoleKey.Q)
-                {
-                    server.Stop();
-                    break;
-                }
-            }
-        }
-
-        /// <summary>
-        /// 多服务器示例
-        /// </summary>
-        private static void MultiInsSample()
-        {
-            // 创建服务器
-            var serverA = new Server("0.0.0.0", 5000);
-            var serverB = new Server("0.0.0.0", 5001);
-            var serverC = new Server("0.0.0.0", 5002);
-
-            // 监听事件
-            serverA.EventSessionClosed +=
-                (session, reason) => Logger.Instance.InfoFormat("{0} disconnected from serverA by {1}", session.Id, reason);
-            serverA.EventSessionEstablished += session => Logger.Instance.InfoFormat("{0} connected in ServerA", session.Id);
-
-            serverB.EventSessionClosed +=
-                (session, reason) => Logger.Instance.InfoFormat("{0} disconnected from serverB by {1}", session.Id, reason);
-            serverB.EventSessionEstablished += session => Logger.Instance.InfoFormat("{0} connected in ServerB", session.Id);
-
-            serverC.EventSessionClosed +=
-                (session, reason) => Logger.Instance.InfoFormat("{0} disconnected from serverC by {1}", session.Id, reason);
-            serverC.EventSessionEstablished += session => Logger.Instance.InfoFormat("{0} connected in ServerC", session.Id);
-
-            // 启动服务器
-            // 让serverA拥有自己独立的网络服务和逻辑服务，故传入参数为null
-            serverA.Start(null, null);
-
-            // 创建独立服务
-            var logicService = new LogicService { Capacity = 10000, Period = 10 };
-            var netService = new NetService { Capacity = 10000, Period = 10 };
-            logicService.Start();
-            netService.Start();
-
-            // serverB和serverC共享服务
-            serverB.Start(netService, logicService);
-            serverC.Start(netService, logicService);
-
-            // 结束服务器
-            while (true)
-            {
-                if (Console.ReadKey().Key == ConsoleKey.Q)
-                {
-                    serverA.Stop();
-                    serverB.Stop();
-                    serverC.Stop();
-                    netService.Stop();
-                    logicService.Stop();
-
-                    break;
-                }
-            }
-        }
-
-        /// <summary>
-        /// 单服务器示例
-        /// </summary>
-        private static void SingleInsSample()
-        {
-            // 创建服务器
-            var server = new Server("0.0.0.0", 5000);
-
-            // 监听事件
-            server.EventSessionClosed +=
-                (session, reason) => Logger.Instance.InfoFormat("{0} disconnected by {1}", session.Id, reason);
-            server.EventSessionEstablished += session => Logger.Instance.InfoFormat("{0} connected", session.Id);
-
-            // 启动服务器
-            // 注意：该服务器拥有自己独立的网络服务和逻辑服务，故传入参数为null
-            server.Start(null, null);
-
-            // 结束服务器
-            while (true)
-            {
-                if (Console.ReadKey().Key == ConsoleKey.Q)
-                {
-                    server.Stop();
-                    break;
-                }
-            }
-        }
-    }
-}
-
-using Core.RPC;
-using Core.Serialize;
-using Proto;
-
-namespace ChatS
-{
-    /// <summary>
-    /// 聊天者，与每个对端一一对应
-    /// 具体实现了RpcHost
-    /// </summary>
-    public class Chater : RpcHost
-    {
-        public Chater(RpcSession session) : base(session)
-        {
-        }
-
-        /// <summary>
-        /// 重写基类方法
-        /// 明确自己处理哪些请求
-        /// </summary>
-        protected override void RegisterRpcHandlers()
-        {
-            RequestsHandlers.Add(RpcRoute.GmCmd, HandleGmRequest);
-            NotifyHandlers.Add(RpcRoute.Chat, HandleChatNotify);
-        }
-
-        /// <summary>
-        /// 处理RpcRoute.GmCmd
-        /// </summary>
-        /// <param name="bytes"></param>
-        /// <returns></returns>
-        private object HandleGmRequest(byte[] bytes)
-        {
-            var msg = Serializer.Deserialize<Message2Server>(bytes);
-
-            // 对于Request请求，回以ProtoBuf实例
-            // 该实例最终被对端请求者接收
-            return new Broadcast2Clients
-            {
-                From = Session.Id.ToString(),
-                Message = "Gm command [" + msg.Message + "] Responsed"
-            };
-        }
-
-        /// <summary>
-        /// 处理RpcRoute.Chat
-        /// </summary>
-        /// <param name="bytes"></param>
-        /// <returns></returns>
-        private bool HandleChatNotify(byte[] bytes)
-        {
-            var msg = Serializer.Deserialize<Message2Server>(bytes);
-            var proto = new Broadcast2Clients
-            {
-                From = Session.Id.ToString(),
-                Message = msg.Message
-            };
-
-            // 广播给其他参与聊天者
-            Session.NotifyAll(RpcRoute.Chat, proto);
-
-            // 或者只通知自己
-            //Session.Notify(RpcRoute.Chat, proto);
-
-            return true;
-        }
-    }
-}
-
-using System.Collections.Generic;
-using Core.RPC;
-
-namespace ChatS
-{
-    /// <summary>
-    /// Rpc示例中的聊天者管理器
-    /// </summary>
-    public class ChaterMgr
-    {
-        private readonly Dictionary<long, Chater> Chaters = new Dictionary<long, Chater>();
-
-        public Chater Create(RpcSession session)
-        {
-            var chater = new Chater(session);
-            chater.Boot();
-            Chaters.Add(session.Id, chater);
-
-            return chater;
-        }
-
-        public void Destroy(long id)
-        {
-            if (Chaters.ContainsKey(id))
-            {
-                var chater = Chaters[id];
-                chater.Dispose();
-
-                Chaters.Remove(id);
-            }
-        }
-    }
-}
-
-// 客户端代码示例
-using System;
-using System.Threading;
-using Core.Log;
-using Core.Net.TCP;
-using Core.RPC;
-
-namespace ChatC
-{
-    internal class Program
-    {
-        private static Chater _chater;
-
-        private static void Main(string[] args)
-        {
-            var ip = "127.0.0.1";
-            ushort port = 5000;
-
-            if (args.Length > 0)
-            {
-                ip = args[0];
-                if (args.Length > 1)
-                    port = ushort.Parse(args[1]);
-            }
-
-            // 初始Logger
-            Logger.Instance = new DefaultLogger();
-
-            ClientSample(ip, port);
-            //UnityClientSample(ip, port);
-        }
-
-        private static void ClientSample(string ip, ushort port)
-        {
-            // 客户端示例
-            Chater chater = null;
-
-            // 创建客户端
-            var client = new Client(ip, port);
-
-            // 监听事件
-            client.EventSessionClosed +=
-                (session, reason) => Logger.Instance.InfoFormat("{0} disconnected by {1}", session.Id, reason);
-            client.EventSessionEstablished +=
-                session =>
-                {
-                    Logger.Instance.InfoFormat("{0} connected", session.Id);
-                    chater = new Chater(session);
-                    chater.Boot();  // 需要Boot才能处理rpc
-                };
-
-            // 启动客户端
-            // 注意：该客户端拥有自己独立的网络服务和逻辑服务，故传入参数为null
-            client.Start(null, null);
-
-            // 结束服务器
-            while (true)
-            {
-                var cmd = Console.ReadLine();
-                switch (cmd.ToUpper())
-                {
-                    case "QUIT":
-                    case "EXIT":
-                        {
-                            client.Stop();
-                        }
-                        break;
-
-                    case "REQUEST":
-                        {
-                            chater.RequestCommand(
-                                "This is a RPC response, indicate that server response your request success when you receive this message!");
-                        }
-                        continue;
-
-                    default:
-                        {
-                            chater.NotifyMessage(cmd);
-                        }
-                        continue;
-                }
-            }
-        }
-
-        private static void UnityClientSample(string ip, ushort port)
-        {
-            // 客户端示例
-            Chater chater = null;
-
-            // 创建客户端
-            var client = new UnityClient(ip, port);
-
-            // 监听事件
-            client.EventSessionClosed +=
-                (session, reason) => Logger.Instance.InfoFormat("{0} disconnected by {1}", session.Id, reason);
-            client.EventSessionEstablished +=
-                session =>
-                {
-                    Logger.Instance.InfoFormat("{0} connected", session.Id);
-                    chater = new Chater(session);
-                };
-
-            // 启动客户端
-            // 注意：该客户端拥有自己独立的网络服务和逻辑服务，故传入参数为null
-            // 超级警告：由于UnityClient直接使用Unity的逻辑线程作为自己的逻辑服务
-            // 线程，所以需要在某个MonoBehaviour的Update或FixedUpdate中调用
-            // client.LogicService.Update(delta)来驱动逻辑服务
-            client.Start(null, null);
-
-            // 结束客户端
-            var stop = false;
-            while (!stop)
-            {
-                string cmd = Console.ReadLine();
-                switch (cmd.ToUpper())
-                {
-                    case "QUIT":
-                    case "EXIT":
-                        {
-                            client.Stop();
-                            stop = true;
-                        }
-                        break;
-
-                    case "REQUEST":
-                        {
-                            chater.RequestCommand(
-                                "This is a rpc request, specified server response success when you receive this message!");
-                        }
-                        break;
-
-                    default:
-                        {
-                            chater.NotifyMessage(cmd);
-                        }
-                        break;
-                }
-            }
-        }
-    }
-}
-
-using System;
-using Core.Log;
-using Core.RPC;
-using Core.Serialize;
-using Proto;
-
-namespace ChatC
-{
-    /// <summary>
-    /// 聊天者客户端实现
-    /// </summary>
-    public class Chater : RpcHost
-    {
-        public Chater(RpcSession session)
-            : base(session)
-        {
-        }
-
-        /// <summary>
-        /// 明确自己能够处理的包
-        /// </summary>
-        protected override void RegisterRpcHandlers()
-        {
-            NotifyHandlers.Add(RpcRoute.Chat, HandleNotifyChat);
-        }
-
-        /// <summary>
-        /// 处理聊天消息通知
-        /// </summary>
-        /// <param name="bytes"></param>
-        /// <returns></returns>
-        private bool HandleNotifyChat(byte[] bytes)
-        {
-            var msg = Serializer.Deserialize<Broadcast2Clients>(bytes);
-            Logger.Instance.Info(msg.From + " : " + msg.Message);
-            return true;
-        }
-
-        private DateTime _rqTime;
-        
-        /// <summary>
-        /// 发起RpcRoute.GmCmd请求
-        /// </summary>
-        /// <param name="command"></param>
-        /// <param name="autorq"></param>
-        public void RequestCommand(string command)
-        {
-            _rqTime = DateTime.Now;
-
-            // 请求服务器
-            Session.Request(RpcRoute.GmCmd, new Message2Server { Message = command },
-                // 处理服务器响应（异步回调）
-                (success, bytes) =>
-                {
-                    if (success)
-                    {
-                        var delay = (DateTime.Now - _rqTime).Ticks / TimeSpan.TicksPerMillisecond;
-
-                        var responseMsg = Serializer.Deserialize<Broadcast2Clients>(bytes);
-
-                        Logger.Instance.InfoFormat("responseMsg.From +  : {0} with delay {1}ms", responseMsg.Message, delay);
-                    }
-                    else
-                        Logger.Instance.Info("Server response : false!");
-                });
-        }
-
-        /// <summary>
-        /// 发起RpcRoute.Chat通知
-        /// </summary>
-        /// <param name="msg"></param>
-        public void NotifyMessage(string msg)
-        {
-            Session.Notify(RpcRoute.Chat, new Message2Server() { Message = msg });
-        }
-    }
-}
+轻量、简易又不失性能的C#异步通信框架
+
+快速开始
+
+日志
+    
+    日志可自定义，只要实现Logger.ILog接口即可。在日志调用之前的某个时间点，需要初始日志实例，如下所示：	
+    Logger.Instance = new DefaultLogger();
+    Socket4Net内核提供了DefaultLogger，它实际上只是一个简陋的Console日志。Socket4Net在Logger模块中提供了对Log4net的日志封装：CustomLog.Log4Net，引用该模块你就能使用log4net作为你的日志实例。
+	
+服务器示例
+
+ // 创建服务器
+ var server = new Server("0.0.0.0", 5000);
+ // 监听事件
+ server.EventSessionClosed += (session, reason) => Logger.Instance.InfoFormat("{0} disconnected by {1}", session.Id, reason);
+ server.EventSessionEstablished += session => Logger.Instance.InfoFormat("{0} connected", session.Id);
+ // 启动服务器
+ // 注意：该服务器独享自己的网络服务和逻辑服务，故传入参数为null
+ server.Start(null, null);
+ // 结束服务器
+ server.Stop();
+	
+    在命令行输入：telnet 127.0.0.1 5000 来测试服务器是否已运行。
+	
+多服务器示例	
+    
+    每个服务器实例都能自由选择共享或独享逻辑服务或网络服务。若需共享某服务，则需要单独创建并启动该服务，并在服务器实例结束自己的生命周期之后主动停止该服务。Socket4Net内核提供了两种内置的服务：NetService和LogicService，使用这两个服务可以满足绝大多数业务需求。	
+	
+ // 创建服务器
+ var serverA = new Server("0.0.0.0", 5000);
+ var serverB = new Server("0.0.0.0", 5001);
+ var serverC = new Server("0.0.0.0", 5002);
+
+ // 监听事件
+ // ...
+
+ // 启动服务器
+ // 让serverA拥有自己独立的网络服务和逻辑服务，故传入参数为null
+ serverA.Start(null, null);
+
+ // 创建独立服务
+ var logicService = new LogicService { Capacity = 10000, Period = 10 };
+ var netService = new NetService { Capacity = 10000, Period = 10 };
+ logicService.Start();
+ netService.Start();
+
+ // serverB和serverC共享服务
+ serverB.Start(netService, logicService);
+ serverC.Start(netService, logicService);
+
+ // 结束服务器
+ serverA.Stop();
+ serverB.Stop();
+ serverC.Stop();
+ netService.Stop();
+ logicService.Stop();	
+
+客户端示例
+     
+ 客户端接口调用与服务器别无二致：	
+ var client = new Client(“127.0.0.1”, 5000);
+ client.EventSessionClosed +=(session, reason) => Logger.Instance.InfoFormat("{0} disconnected by {1}", session.Id, reason);
+ client.EventSessionEstablished += session => Logger.Instance.InfoFormat("{0} connected", session.Id);
+ client.Start(null, null);
+ client.Stop();
+ 同样客户端亦可以拥有多个实例，它们之间可以共享或独享网络、逻辑服务。	
+
+通信
+
+    到目前为止客户端仅能连接服务器或断开该链接，并不能进行有效的通信交互。RpcSession应用而生，用来支持远程交互。
+实际上，Server是泛型Server<TSession,TLogicService,TNetService>的特化（client同），服务器的会话、逻辑服务和网络服务都可以定制。非泛型Server使用了内置的RpcSession、LogicService和NetService。
+	
+ Socket4Net提供3中rpc方式：请求、通知和响应（Request Notify Response)。
