@@ -1,4 +1,4 @@
-= Socket4Net
+= socket4net
 
 轻量、简易又不失性能的C#异步通信框架
 
@@ -9,11 +9,21 @@
     日志可自定义，只要实现Logger.ILog接口即可。在日志调用之前的某个时间点，需要初始日志实例，如下所示：	
     Logger.Instance = new DefaultLogger();
     Socket4Net内核提供了DefaultLogger，它实际上只是一个简陋的Console日志。Socket4Net在Logger模块中提供了对Log4net的日志封装：CustomLog.Log4Net，引用该模块你就能使用log4net作为你的日志实例。
+
+Rpc会话
+
+    创建一个ExampleSesssion，从RpcSession派生，重写：
+    1、Tuple<bool, byte[]> HandleRequest(ushort route, byte[] param)
+    2、bool HandlePush(ushort route, byte[] param)
+    方法1、2分别在收到Request和Push请求时由底层调用。同样，RocSession提供Push和Request接口，用来支持推送、请求调用。    
+    注意：Push请求无需对端响应处理结果，而Request请求需要对端响应处理结果（处理结果为Tuple<bool, byte[])，只有在收到对端响应之后才完成本次Rpc。
+
+    Rpc消息由底层确保在LogicService线程派发，无需上层做线程同步处理。
 	
 服务器示例
 
  // 创建服务器
- var server = new Server("0.0.0.0", 5000);
+ var server = new Server<ExampleSession>("0.0.0.0", 5000);
  // 监听事件
  server.EventSessionClosed += (session, reason) => Logger.Instance.InfoFormat("{0} disconnected by {1}", session.Id, reason);
  server.EventSessionEstablished += session => Logger.Instance.InfoFormat("{0} connected", session.Id);
@@ -30,9 +40,9 @@
     每个服务器实例都能自由选择共享或独享逻辑服务或网络服务。若需共享某服务，则需要单独创建并启动该服务，并在服务器实例结束自己的生命周期之后主动停止该服务。Socket4Net内核提供了两种内置的服务：NetService和LogicService，使用这两个服务可以满足绝大多数业务需求。	
 	
  // 创建服务器
- var serverA = new Server("0.0.0.0", 5000);
- var serverB = new Server("0.0.0.0", 5001);
- var serverC = new Server("0.0.0.0", 5002);
+ var serverA = new Server<ExampleSession>("0.0.0.0", 5000);
+ var serverB = new Server<ExampleSession>("0.0.0.0", 5001);
+ var serverC = new Server<ExampleSession>("0.0.0.0", 5002);
 
  // 监听事件
  // ...
@@ -61,16 +71,9 @@
 客户端示例
      
  客户端接口调用与服务器别无二致：	
- var client = new Client(“127.0.0.1”, 5000);
+ var client = new Client<ExampleSession>(“127.0.0.1”, 5000);
  client.EventSessionClosed +=(session, reason) => Logger.Instance.InfoFormat("{0} disconnected by {1}", session.Id, reason);
  client.EventSessionEstablished += session => Logger.Instance.InfoFormat("{0} connected", session.Id);
  client.Start(null, null);
  client.Stop();
  同样客户端亦可以拥有多个实例，它们之间可以共享或独享网络、逻辑服务。	
-
-通信
-
-    到目前为止客户端仅能连接服务器或断开该链接，并不能进行有效的通信交互。RpcSession应用而生，用来支持远程交互。
-实际上，Server是泛型Server<TSession,TLogicService,TNetService>的特化（client同），服务器的会话、逻辑服务和网络服务都可以定制。非泛型Server使用了内置的RpcSession、LogicService和NetService。
-	
- Socket4Net提供3中rpc方式：请求、通知和响应（Request Notify Response)。
